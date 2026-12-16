@@ -357,7 +357,7 @@ class ShellOperator:
             self.__log_txt.open(mode="a", encoding="utf-8") as fw,
             self.__log_txt.open(mode="r", encoding="utf-8") as fr,
         ):
-            fr.seek(0, os.SEEK_END)
+            fr.read()
             p = self._spawn(arg=arg, output=fw, cwd=cwd, **popen_kwargs)
             while p.poll() is None:
                 sys.stdout.write(fr.read())

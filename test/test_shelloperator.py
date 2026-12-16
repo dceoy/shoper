@@ -405,6 +405,21 @@ class TestShellOperatorShellC:
         assert result == mock_proc
         mock_proc.wait.assert_called_once()
 
+    @staticmethod
+    def test_shell_c_invalid_utf8_log_not_executed(mocker: MockerFixture) -> None:
+        """Test _shell_c raises UnicodeDecodeError before spawning on bad log."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            log_txt = Path(tmpdir) / "commands.log"
+            log_txt.write_bytes(b"\xff\n")
+            shell_op = ShellOperator(log_txt=log_txt, print_command=False)
+            mock_popen = mocker.patch("shoper.shelloperator.subprocess.Popen")
+
+            with pytest.raises(UnicodeDecodeError):
+                shell_op.run(f"touch {Path(tmpdir) / 'result'}")
+
+            mock_popen.assert_not_called()
+            assert not (Path(tmpdir) / "result").exists()
+
 
 class TestShellOperatorValidation:
     """Test cases for ShellOperator validation methods."""
