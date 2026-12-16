@@ -114,68 +114,34 @@ class TestShellOperator:
         assert str(result[1]) == "file2.txt"
 
     @staticmethod
-    def test_remove_files_or_dirs_file(mocker: MockerFixture) -> None:
-        """Test _remove_files_or_dirs with a file."""
-        shell_op = ShellOperator()
-        mock_path = mocker.MagicMock(spec=Path)
-        mock_path.is_dir.return_value = False
-        mock_path.exists.return_value = True
+    @pytest.mark.parametrize("is_dir", [False, True])
+    def test_remove_files_or_dirs(is_dir: bool) -> None:
+        """Test _remove_files_or_dirs with a file or a directory."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "target"
+            if is_dir:
+                target.mkdir()
+                (target / "child.txt").write_text("x")
+            else:
+                target.write_text("x")
 
-        mocker.patch.object(shell_op, "_args2pathlist", return_value=[mock_path])
+            ShellOperator()._remove_files_or_dirs(str(target))  # pyright: ignore[reportPrivateUsage]
 
-        # Mock the Path constructor used in the actual implementation
-        mock_path_constructor = mocker.patch("shoper.shelloperator.Path")
-        mock_new_path = mocker.MagicMock()
-        mock_path_constructor.return_value = mock_new_path
-
-        shell_op._remove_files_or_dirs("test_file.txt")  # pyright: ignore[reportPrivateUsage]
-
-        mock_path_constructor.assert_called_once_with(str(mock_path))
-        mock_new_path.unlink.assert_called_once()
+            assert not target.exists()
 
     @staticmethod
-    def test_remove_files_or_dirs_directory(mocker: MockerFixture) -> None:
-        """Test _remove_files_or_dirs with a directory."""
-        shell_op = ShellOperator()
-        mock_path = mocker.MagicMock(spec=Path)
-        mock_path.is_dir.return_value = True
-
-        mocker.patch.object(shell_op, "_args2pathlist", return_value=[mock_path])
-        mock_rmtree = mocker.patch("shoper.shelloperator.shutil.rmtree")
-
-        shell_op._remove_files_or_dirs("test_dir")  # pyright: ignore[reportPrivateUsage]
-
-        mock_rmtree.assert_called_once_with(str(mock_path))
-
-    @staticmethod
-    def test_print_line_with_stdout(
-        mocker: MockerFixture,
+    @pytest.mark.parametrize("print_command", [True, False])
+    def test_print_command(
+        print_command: bool,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        """Test _print_line with stdout=True."""
-        shell_op = ShellOperator()
-        mock_logger = mocker.patch.object(shell_op, "logger")
+        """Test that the command line is printed only when print_command=True."""
+        ShellOperator(quiet=True, print_command=print_command).run(
+            "true",
+            prompt="$ ",
+        )
 
-        shell_op._print_line("test message", stdout=True)  # pyright: ignore[reportPrivateUsage]
-
-        mock_logger.info.assert_called_once_with("test message")
-        captured = capsys.readouterr()
-        assert "test message" in captured.out
-
-    @staticmethod
-    def test_print_line_without_stdout(
-        mocker: MockerFixture,
-        capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        """Test _print_line with stdout=False."""
-        shell_op = ShellOperator()
-        mock_logger = mocker.patch.object(shell_op, "logger")
-
-        shell_op._print_line("test message", stdout=False)  # pyright: ignore[reportPrivateUsage]
-
-        mock_logger.info.assert_called_once_with("test message")
-        captured = capsys.readouterr()
-        assert not captured.out
+        assert capsys.readouterr().out == ("$ true\n" if print_command else "")
 
 
 class TestShellOperatorRun:
@@ -335,11 +301,7 @@ class TestShellOperatorWait:
 
         # Mock processes
         mock_proc1 = MagicMock()
-        mock_proc1.stdout = MagicMock()
-        mock_proc1.stderr = MagicMock()
         mock_proc2 = MagicMock()
-        mock_proc2.stdout = None
-        mock_proc2.stderr = MagicMock()
 
         # Set up open_proc_list
         shell_op._ShellOperator__open_proc_list = [  # pyright: ignore[reportAttributeAccessIssue]
@@ -358,11 +320,6 @@ class TestShellOperatorWait:
         # Verify processes were waited on
         mock_proc1.wait.assert_called_once()
         mock_proc2.wait.assert_called_once()
-
-        # Verify file handles were closed
-        mock_proc1.stdout.close.assert_called_once()
-        mock_proc1.stderr.close.assert_called_once()
-        mock_proc2.stderr.close.assert_called_once()
 
         # Verify validation was called
         mock_validate.assert_called_once_with(
@@ -388,7 +345,6 @@ class TestShellOperatorPopen:
             mock_popen = mocker.patch("shoper.shelloperator.subprocess.Popen")
             mocker.patch("pathlib.Path.open", mocker.mock_open())  # pyright: ignore[reportUnknownMemberType]
             mocker.patch("pathlib.Path.exists", return_value=True)
-            mocker.patch.object(shell_op, "_print_line")
 
             shell_op._popen("echo test", "[test] $ ")  # pyright: ignore[reportPrivateUsage]
 
@@ -404,14 +360,13 @@ class TestShellOperatorPopen:
         shell_op = ShellOperator()
 
         mock_popen = mocker.patch("shoper.shelloperator.subprocess.Popen")
-        mock_open = mocker.patch("pathlib.Path.open", mocker.mock_open())  # pyright: ignore[reportUnknownMemberType]
-        mocker.patch.object(shell_op, "_print_line")
 
         shell_op._popen("echo test", "[test] $ ")  # pyright: ignore[reportPrivateUsage]
 
         mock_popen.assert_called_once()
-        # Should open /dev/null for output
-        mock_open.assert_called_with(mode="w", encoding="utf-8")
+        call_kwargs = mock_popen.call_args[1]
+        assert call_kwargs["stdout"] == subprocess.DEVNULL
+        assert call_kwargs["stderr"] == subprocess.DEVNULL
 
 
 class TestShellOperatorShellC:
@@ -430,7 +385,6 @@ class TestShellOperatorShellC:
 
             mocker.patch("pathlib.Path.open", mocker.mock_open())  # pyright: ignore[reportUnknownMemberType]
             mocker.patch("pathlib.Path.exists", return_value=True)
-            mocker.patch.object(shell_op, "_print_line")
 
             result = shell_op._shell_c("echo test", "[test] $ ")  # pyright: ignore[reportPrivateUsage]
 
@@ -445,12 +399,26 @@ class TestShellOperatorShellC:
         mock_popen = mocker.patch("shoper.shelloperator.subprocess.Popen")
         mock_proc = MagicMock()
         mock_popen.return_value = mock_proc
-        mocker.patch.object(shell_op, "_print_line")
 
         result = shell_op._shell_c("echo test", "[test] $ ")  # pyright: ignore[reportPrivateUsage]
 
         assert result == mock_proc
         mock_proc.wait.assert_called_once()
+
+    @staticmethod
+    def test_shell_c_invalid_utf8_log_not_executed(mocker: MockerFixture) -> None:
+        """Test _shell_c raises UnicodeDecodeError before spawning on bad log."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            log_txt = Path(tmpdir) / "commands.log"
+            log_txt.write_bytes(b"\xff\n")
+            shell_op = ShellOperator(log_txt=log_txt, print_command=False)
+            mock_popen = mocker.patch("shoper.shelloperator.subprocess.Popen")
+
+            with pytest.raises(UnicodeDecodeError):
+                shell_op.run(f"touch {Path(tmpdir) / 'result'}")
+
+            mock_popen.assert_not_called()
+            assert not (Path(tmpdir) / "result").exists()
 
 
 class TestShellOperatorValidation:
@@ -610,6 +578,22 @@ class TestShellOperatorIntegration:
             # Now file should exist
             assert output_file.exists()
             assert "Async Hello" in output_file.read_text()
+
+    @staticmethod
+    @pytest.mark.parametrize("asynchronous", [False, True])
+    def test_log_txt_content(asynchronous: bool) -> None:
+        """Test the exact log file content across consecutive runs."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            log_file = Path(tmpdir) / "log.txt"
+            shell_op = ShellOperator(log_txt=log_file, quiet=True, print_command=False)
+
+            for word in ("first", "second"):
+                shell_op.run(f"echo {word}", prompt="$ ", asynchronous=asynchronous)
+                shell_op.wait()
+
+            assert (
+                log_file.read_text() == "$ echo first\nfirst\n\n$ echo second\nsecond\n"
+            )
 
     @staticmethod
     def test_input_validation_real_files() -> None:
