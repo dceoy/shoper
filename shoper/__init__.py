@@ -17,12 +17,10 @@ Attributes:
     __version__ (str): The version string of the package.
 """
 
-# pyright: reportUnusedImport=false
-
 from importlib.metadata import version
 
 from .shelloperator import ShellOperator
 
-__version__ = version(__package__) if __package__ else None
+__version__ = version("shoper")
 
 __all__ = ["ShellOperator"]
