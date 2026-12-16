@@ -71,7 +71,6 @@ max-args = 10
 [tool.pyright]
 typeCheckingMode = "strict"
 exclude = ["build", ".venv"]
-threads = 0
 
 [tool.pytest.ini_options]
 addopts = [
@@ -81,16 +80,10 @@ addopts = [
   "--capture=no",
   "--numprocesses=auto",
 ]
-pythonpaths = ["."]
-testpaths = ["test/unit"]
-python_files = ["test_*.py", "*_test.py"]
-python_classes = ["Test*"]
-python_functions = ["test_*"]
 minversion = "6.0"
 
 [tool.coverage.run]
 source = ["shoper"]
-omit = ["test/*"]
 
 [tool.coverage.report]
 show_missing = true
