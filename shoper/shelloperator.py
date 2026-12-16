@@ -25,7 +25,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from pprint import pformat
-from typing import TYPE_CHECKING, Any
+from typing import IO, TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -69,17 +69,7 @@ class ShellOperator:
     executable: str = "/bin/bash"
 
     def __post_init__(self) -> None:
-        """Initialize the ShellOperator instance after dataclass construction.
-
-        This method is automatically called after the dataclass __init__ method.
-        It performs additional setup including path normalization, process list
-        initialization, and optional log file clearing.
-
-        Side Effects:
-            - Converts string log_txt to Path object if needed
-            - Initializes empty process list for asynchronous operations
-            - Clears log file if clear_log_txt is True and log_txt is set
-        """
+        """Normalize log_txt, set up async tracking, and clear the log if asked."""
         self.__log_txt: Path | None = (
             Path(self.log_txt) if isinstance(self.log_txt, str) else self.log_txt
         )
@@ -91,27 +81,13 @@ class ShellOperator:
         self,
         paths: str | Path | list[str | Path] | None,
     ) -> None:
-        """Remove files or directories from the filesystem.
-
-        This method safely removes files and directories, handling both individual
-        paths and collections of paths. It logs warnings for each removed item.
-
-        Args:
-            paths: Files or directories to remove. Can be a single path or a
-                collection of paths (strings, Path objects, or mixed).
-
-        Note:
-            - Directories are removed recursively using shutil.rmtree
-            - Files are removed using Path.unlink
-            - Non-existent paths are silently ignored
-            - Warnings are logged for each removed item
-        """
+        """Remove existing files or directories, logging a warning for each."""
         for p in self._args2pathlist(paths):
             if p.is_dir():
-                shutil.rmtree(str(p))
+                shutil.rmtree(p)
                 self.logger.warning("directory removed: %s", p)
             elif p.exists():
-                Path(str(p)).unlink()
+                p.unlink()
                 self.logger.warning("file removed: %s", p)
 
     def run(
@@ -211,12 +187,7 @@ class ShellOperator:
                     "output_validator": output_validator,
                     "remove_if_failed": remove_if_failed,
                     "procs": [
-                        self._popen(
-                            arg=a,
-                            prompt=prompt_str,
-                            cwd=cwd_str,
-                            **popen_kwargs,
-                        )
+                        self._popen(a, prompt_str, cwd_str, **popen_kwargs)
                         for a in self._args2list(args)
                     ],
                 })
@@ -256,7 +227,6 @@ class ShellOperator:
 
         Note:
             - This method must be called after running commands with asynchronous=True
-            - File handles (stdout, stderr) are properly closed after process completion
             - Output validation is performed according to original run() parameters
             - The internal process list is cleared after all processes complete
 
@@ -271,68 +241,25 @@ class ShellOperator:
             for d in self.__open_proc_list:
                 for p in d["procs"]:
                     p.wait()
-                    [f.close() for f in [p.stdout, p.stderr] if f]
-                self._validate_results(
-                    procs=d["procs"],
-                    output_files_or_dirs=d["output_files_or_dirs"],
-                    output_validator=d["output_validator"],
-                    remove_if_failed=d["remove_if_failed"],
-                )
+                self._validate_results(**d)
             self.__open_proc_list = []
         else:
             self.logger.debug("There is no process.")
 
     def _args2pathlist(self, args: Any) -> list[Path]:  # ruff: ignore[any-type]
-        """Convert various argument types to a list of Path objects.
-
-        This utility method normalizes different input types (strings, Path objects,
-        lists, None) into a consistent list of Path objects for internal processing.
-
-        Args:
-            args: Arguments to convert. Can be:
-                - str: Single file path string
-                - Path: Single Path object
-                - list: List of strings and/or Path objects
-                - None: Returns empty list
-                - Any iterable: Converted to list then processed
+        """Convert a path, a collection of paths, or None to a list.
 
         Returns:
-            List of Path objects corresponding to the input arguments.
-            Empty list if args is None or empty.
-
-        Example:
-            >>> shell_op = ShellOperator()
-            >>> paths = shell_op._args2pathlist(["file1.txt", Path("file2.txt")])
-            >>> isinstance(paths[0], Path)
-            True
+            List of Path objects.
         """
         return [Path(str(a)) for a in self._args2list(args=args)]
 
     @staticmethod
     def _args2list(args: Any) -> list[Any]:  # ruff: ignore[any-type]
-        """Convert various argument types to a list.
-
-        This static utility method normalizes different input types into a
-        consistent list format for internal processing. It handles single
-        values, existing lists, and iterables.
-
-        Args:
-            args: Arguments to convert. Can be:
-                - str or Path: Single item, returned as single-item list
-                - list: Returned as-is
-                - None: Returns empty list
-                - Any other iterable: Converted to list
+        """Convert a single str or Path, a collection, or None to a list.
 
         Returns:
-            List containing the input arguments. Empty list if args is None.
-
-        Example:
-            >>> ShellOperator._args2list("single_command")
-            ['single_command']
-            >>> ShellOperator._args2list(["cmd1", "cmd2"])
-            ['cmd1', 'cmd2']
-            >>> ShellOperator._args2list(None)
-            []
+            List of the given items.
         """
         if isinstance(args, (str, Path)):
             return [args]
@@ -343,80 +270,68 @@ class ShellOperator:
         else:
             return list(args)
 
-    def _popen(
-        self,
-        arg: str,
-        prompt: str,
-        cwd: str | None = None,
-        **popen_kwargs: Any,  # ruff: ignore[any-type]
-    ) -> subprocess.Popen[Any]:
-        """Execute a command asynchronously using subprocess.Popen.
-
-        This method starts a command in the background without waiting for it
-        to complete. Output is redirected to the log file if specified, or to
-        /dev/null otherwise. The command and prompt are logged and optionally
-        printed to stdout.
-
-        Args:
-            arg: Command line string to execute.
-            prompt: Prompt string to prepend to the command in logs and output.
-            cwd: Current working directory for command execution. Uses current
-                directory if not specified.
-            **popen_kwargs: Additional keyword arguments passed directly to
-                subprocess.Popen (e.g., env, stdin, etc.).
-
-        Returns:
-            subprocess.Popen object representing the running process.
-            The caller is responsible for waiting on this process and closing
-            file handles.
-
-        Note:
-            - stdout and stderr are redirected to log file or /dev/null
-            - Command is executed using the configured shell (default: /bin/bash)
-            - Log file is created if it doesn't exist, appended to if it does
-            - Process runs in background - use wait() or process.wait() to wait
-
-        Example:
-            >>> shell_op = ShellOperator(
-            ...     log_txt="commands.log", quiet=True, print_command=False
-            ... )
-            >>> process = shell_op._popen("echo 'async test'", "[test] $ ")
-            >>> # Process is running in background
-            >>> exit_code = process.wait()  # Wait for completion
-            >>> exit_code
-            0
-        """
+    def _log_command(self, arg: str, prompt: str) -> None:
+        """Report the command line and append it to the log file if set."""
         self.logger.debug("%s <- `%s`", self.executable, arg)
         command_line = prompt + arg
-        self._print_line(command_line, stdout=self.print_command)
+        self.logger.info(command_line)
+        if self.print_command:
+            print(command_line, flush=True)  # ruff: ignore[print]
         if self.__log_txt:
-            if Path(self.__log_txt).exists():
-                with Path(self.__log_txt).open(mode="a", encoding="utf-8") as f:
-                    f.write(os.linesep + command_line + os.linesep)
-            else:
-                Path(self.__log_txt).write_text(
-                    command_line + os.linesep,
-                    encoding="utf-8",
-                )
-            fo = Path(self.__log_txt).open(  # ruff: ignore[open-file-with-context-handler]
-                mode="a",
-                encoding="utf-8",
-            )
-        else:
-            fo = Path("/dev/null").open(  # ruff: ignore[open-file-with-context-handler]
-                mode="w",
-                encoding="utf-8",
-            )
+            separator = os.linesep if self.__log_txt.exists() else ""
+            with self.__log_txt.open(mode="a", encoding="utf-8") as f:
+                f.write(separator + command_line + os.linesep)
+
+    def _spawn(
+        self,
+        arg: str,
+        output: IO[str] | int | None,
+        cwd: str | None,
+        **popen_kwargs: Any,  # ruff: ignore[any-type]
+    ) -> subprocess.Popen[Any]:
+        """Start a shell command with stdout and stderr sent to output.
+
+        Returns:
+            The started process.
+        """
         # Intentional: ShellOperator executes caller-provided shell syntax.
         # ruff: ignore[subprocess-popen-with-shell-equals-true]
         return subprocess.Popen(
             args=arg,
             executable=self.executable,
-            stdout=fo,
-            stderr=fo,
+            stdout=output,
+            stderr=output,
             # ruff: ignore[commented-out-code,line-too-long]
             # nosemgrep: python.lang.security.audit.subprocess-shell-true.subprocess-shell-true
             shell=True,
+            cwd=cwd,
+            **popen_kwargs,
+        )
+
+    def _popen(
+        self,
+        arg: str,
+        prompt: str,
+        cwd: str | None = None,
+        quiet: bool = True,
+        /,
+        **popen_kwargs: Any,  # ruff: ignore[any-type]
+    ) -> subprocess.Popen[Any]:
+        """Start a command without waiting for it.
+
+        Output goes to the log file if set, otherwise to /dev/null when quiet or
+        to the inherited stdout/stderr when not.
+
+        Returns:
+            The started process.
+        """
+        self._log_command(arg=arg, prompt=prompt)
+        if self.__log_txt:
+            with self.__log_txt.open(mode="a", encoding="utf-8") as f:
+                return self._spawn(arg=arg, output=f, cwd=cwd, **popen_kwargs)
+        return self._spawn(
+            arg=arg,
+            output=subprocess.DEVNULL if quiet else None,
             cwd=cwd,
             **popen_kwargs,
         )
@@ -428,126 +343,29 @@ class ShellOperator:
         cwd: str | None = None,
         **popen_kwargs: Any,  # ruff: ignore[any-type]
     ) -> subprocess.Popen[Any]:
-        """Execute a command synchronously with real-time output handling.
-
-        This method runs a command and waits for it to complete, providing
-        real-time output streaming when logging is enabled. Output can be
-        directed to a log file, suppressed entirely (quiet mode), or streamed
-        to stdout with real-time updates.
-
-        Args:
-            arg: Command line string to execute.
-            prompt: Prompt string to prepend to the command in logs and output.
-            cwd: Current working directory for command execution.
-            **popen_kwargs: Additional keyword arguments passed to subprocess.Popen.
+        """Run a command to completion, streaming new log lines unless quiet.
 
         Returns:
-            subprocess.Popen object representing the completed process.
-            The process will have finished execution (returncode is set).
-
-        Note:
-            - Blocks until command completion
-            - Provides real-time output streaming when log file is used
-            - Handles output redirection based on quiet and log_txt settings
-            - Command is executed using the configured shell executable
-            - File handles are properly closed after completion
-
-        Behavior:
-            - If log_txt is set and quiet=False: Output streamed to both log and stdout
-            - If log_txt is set and quiet=True: Output only to log file
-            - If quiet=True and no log_txt: Output suppressed (/dev/null)
-            - Otherwise: Output goes to stdout/stderr directly
-
-        Example:
-            >>> shell_op = ShellOperator(
-            ...     log_txt="commands.log", quiet=True, print_command=False
-            ... )
-            >>> process = shell_op._shell_c("echo 'test'", "[test] $ ")
-            >>> print(f"Command completed with code: {process.returncode}")
-            Command completed with code: 0
+            The finished process.
         """
-        self.logger.debug("%s <- `%s`", self.executable, arg)
-        command_line = prompt + arg
-        self._print_line(command_line, stdout=self.print_command)
-        if self.__log_txt:
-            if Path(self.__log_txt).exists():
-                with Path(self.__log_txt).open(mode="a", encoding="utf-8") as f:
-                    f.write(os.linesep + command_line + os.linesep)
-            else:
-                Path(self.__log_txt).write_text(
-                    command_line + os.linesep,
-                    encoding="utf-8",
-                )
-            fw = Path(self.__log_txt).open(  # ruff: ignore[open-file-with-context-handler]
-                mode="a",
-                encoding="utf-8",
-            )
-        elif self.quiet:
-            fw = Path("/dev/null").open(  # ruff: ignore[open-file-with-context-handler]
-                mode="w",
-                encoding="utf-8",
-            )
-        else:
-            fw = None
-        if self.__log_txt and not self.quiet:
-            fr = Path(self.__log_txt).open(  # ruff: ignore[open-file-with-context-handler]
-                mode="r",
-                encoding="utf-8",
-            )
-            fr.read()
-        else:
-            fr = None
-        # Intentional: ShellOperator executes caller-provided shell syntax.
-        # ruff: ignore[subprocess-popen-with-shell-equals-true]
-        p = subprocess.Popen(
-            args=arg,
-            executable=self.executable,
-            stdout=fw,
-            stderr=fw,
-            # ruff: ignore[commented-out-code,line-too-long]
-            # nosemgrep: python.lang.security.audit.subprocess-shell-true.subprocess-shell-true
-            shell=True,
-            cwd=cwd,
-            **popen_kwargs,
-        )
-        if fr:
+        if self.quiet or not self.__log_txt:
+            p = self._popen(arg, prompt, cwd, self.quiet, **popen_kwargs)
+            p.wait()
+            return p
+        self._log_command(arg=arg, prompt=prompt)
+        with (
+            self.__log_txt.open(mode="a", encoding="utf-8") as fw,
+            self.__log_txt.open(mode="r", encoding="utf-8") as fr,
+        ):
+            fr.seek(0, os.SEEK_END)
+            p = self._spawn(arg=arg, output=fw, cwd=cwd, **popen_kwargs)
             while p.poll() is None:
                 sys.stdout.write(fr.read())
                 sys.stdout.flush()
                 time.sleep(0.1)
             sys.stdout.write(fr.read())
             sys.stdout.flush()
-            fr.close()
-        else:
-            p.wait()
-        if fw:
-            fw.close()
         return p
-
-    def _print_line(self, strings: str, stdout: bool = True) -> None:
-        """Print a line to logger and optionally to stdout.
-
-        This utility method provides consistent logging and output handling
-        throughout the class. It always logs at INFO level and optionally
-        prints to stdout with immediate flushing.
-
-        Args:
-            strings: String content to log and print.
-            stdout: If True, prints to stdout in addition to logging.
-                If False, only logs the content.
-
-        Note:
-            - Always logs at INFO level using the configured logger
-            - stdout output is flushed immediately for real-time display
-            - Typically used for command execution logging and prompts
-
-        Example:
-            >>> shell_op = ShellOperator(quiet=True)
-            >>> shell_op._print_line("Executing command...", stdout=False)
-        """
-        self.logger.info(strings)
-        if stdout:
-            print(strings, flush=True)  # ruff: ignore[print]
 
     def _validate_results(
         self,
@@ -556,41 +374,12 @@ class ShellOperator:
         output_validator: Callable[[str], bool] | None = None,
         remove_if_failed: bool = True,
     ) -> None:
-        """Validate command execution results and output files.
+        """Raise if any process failed, then validate the outputs.
 
-        This method performs comprehensive validation of command execution results,
-        including checking process return codes and validating output files or
-        directories. It handles cleanup of failed outputs when requested.
-
-        Args:
-            procs: List of completed subprocess.Popen objects to validate.
-                All processes should have finished execution (returncode set).
-            output_files_or_dirs: Expected output files or directories to validate.
-                Can be None if no output validation is required.
-            output_validator: Optional callable that takes a file path string and
-                returns True if the output is valid. Used for custom validation
-                beyond existence checking.
-            remove_if_failed: If True, removes output files/directories when
-                validation fails or processes have non-zero return codes.
+        Outputs are removed on failure when remove_if_failed is True.
 
         Raises:
-            subprocess.SubprocessError: If any process has a non-zero return code.
-                The exception message includes details of all failed processes.
-
-        Note:
-            - Process validation occurs before output validation
-            - Failed outputs are cleaned up if remove_if_failed=True
-            - Custom validators receive file path strings, not Path objects
-            - All processes in the list are checked, not just the first failure
-
-        Example:
-            >>> shell_op = ShellOperator()
-            >>> # Example: validate command results
-            >>> # shell_op._validate_results(
-            >>> #     procs=[completed_process],
-            >>> #     output_files_or_dirs=["output.txt"],
-            >>> #     output_validator=lambda p: Path(p).stat().st_size > 0
-            >>> # )
+            SubprocessError: If any process returned a non-zero exit status.
         """
         p_failed = [vars(p) for p in procs if p.returncode != 0]
         if p_failed:
@@ -614,42 +403,11 @@ class ShellOperator:
         func: Callable[[str], bool] | None = None,
         remove_if_failed: bool = True,
     ) -> None:
-        """Validate the existence and quality of output files or directories.
-
-        This method checks that all expected output files or directories exist
-        and optionally validates their content or properties using a custom
-        validator function. It handles cleanup of invalid outputs when requested.
-
-        Args:
-            files_or_dirs: Expected output files or directories to validate.
-                Can be a single path (str/Path) or list of paths.
-            func: Optional validation function that takes a file path string
-                and returns True if the output is valid. Called for each
-                existing output file/directory.
-            remove_if_failed: If True, removes all output files/directories
-                if any validation step fails.
+        """Check that all outputs exist and pass func, if given.
 
         Raises:
-            FileNotFoundError: If any expected output file or directory is
-                not found after command execution.
-            RuntimeError: If the custom validator function returns False
-                for any output file or directory.
-
-
-        Note:
-            - Validator function receives file path as string, not Path object
-            - If remove_if_failed=True, ALL outputs are removed on any failure
-            - Missing outputs are checked before custom validation
-            - Successful validation is logged at DEBUG level
-
-        Example:
-            >>> shell_op = ShellOperator()
-            >>> # Example: validate output files
-            >>> # shell_op._validate_outputs(
-            >>> #     files_or_dirs=["output1.txt", "output2.txt"],
-            >>> #     func=lambda p: Path(p).stat().st_size > 0,
-            >>> #     remove_if_failed=True
-            >>> # )
+            FileNotFoundError: If any output is missing.
+            RuntimeError: If func returns False for any output.
         """
         f_all = {str(p) for p in self._args2list(files_or_dirs)}
         f_found = {p for p in f_all if Path(p).exists()}
