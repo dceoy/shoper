@@ -505,7 +505,7 @@ class TestShellOperatorValidation:
         mocker.patch.object(shell_op, "_args2list", return_value=["output.txt"])
         mock_logger = mocker.patch.object(shell_op, "logger")
 
-        def validator(p: str) -> bool:  # ruff: ignore[unused-function-argument]
+        def validator(p: str) -> bool:  # ruff: ignore[unused-function-parameter]
             return True
 
         shell_op._validate_outputs(["output.txt"], func=validator)  # pyright: ignore[reportPrivateUsage]
@@ -524,7 +524,7 @@ class TestShellOperatorValidation:
         mocker.patch.object(shell_op, "_args2list", return_value=["output.txt"])
         mock_remove = mocker.patch.object(shell_op, "_remove_files_or_dirs")
 
-        def validator(p: str) -> bool:  # ruff: ignore[unused-function-argument]
+        def validator(p: str) -> bool:  # ruff: ignore[unused-function-parameter]
             return False
 
         with pytest.raises(RuntimeError) as exc_info:

@@ -44,8 +44,8 @@ ignore = [
   "RET",  # flake8-return (RET)
   "missing-trailing-comma",
   "future-rewritable-type-annotation",
-  "boolean-type-hint-positional-argument",
-  "boolean-default-value-positional-argument",
+  "boolean-annotated-positional-parameter",
+  "boolean-positional-parameter-default",
 ]
 
 [tool.ruff.lint.pydocstyle]
