@@ -1,6 +1,6 @@
 [project]
 name = "shoper"
-version = "1.4.6"
+version = "1.4.7"
 description = "Simple shell operator module"
 authors = [{name = "Daichi Narushima", email = "dceoy@users.noreply.github.com"}]
 maintainers = [{name = "Daichi Narushima", email = "dceoy@users.noreply.github.com"}]
@@ -34,7 +34,6 @@ dev = [
 
 [tool.ruff]
 line-length = 88
-exclude = ["build", ".venv"]
 preview = true
 
 [tool.ruff.lint]
@@ -55,22 +54,13 @@ convention = "google"
 max-args = 10
 
 [tool.ruff.lint.per-file-ignores]
-"__init__.py" = [
-  "undocumented-public-package",
-]
 "test/**.py" = [
-  "undocumented-public-class",
-  "undocumented-public-method",
   "undocumented-public-function",
   "assert",
-  "hardcoded-bind-all-interfaces",
-  "import-private-name",
-  "private-member-access",
 ]
 
 [tool.pyright]
 typeCheckingMode = "strict"
-exclude = ["build", ".venv"]
 
 [tool.pytest.ini_options]
 addopts = [
@@ -80,10 +70,6 @@ addopts = [
   "--capture=no",
   "--numprocesses=auto",
 ]
-minversion = "6.0"
-
-[tool.coverage.run]
-source = ["shoper"]
 
 [tool.coverage.report]
 show_missing = true

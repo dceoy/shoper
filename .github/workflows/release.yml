@@ -7,10 +7,6 @@ permissions:
 concurrency:
   group: python-release-${{ github.repository }}
   cancel-in-progress: false
-defaults:
-  run:
-    shell: bash -euo pipefail {0}
-    working-directory: .
 jobs:
   prepare:
     if: >-
@@ -20,7 +16,7 @@ jobs:
       actions: read
       contents: write
       id-token: write
-    uses: dceoy/gha-for-devops/.github/workflows/python-package-release-on-pypi-and-github.yml@afc9769345f659a18bceedb77e7aafbc1fb1c914  # v2.5.2
+    uses: dceoy/gha-for-devops/.github/workflows/python-package-release-on-pypi-and-github.yml@b7aa6e193a9e8f7661ca480b42a72466cebe94c3  # v2.6.0
     with:
       mode: prepare
       package-path: .
@@ -53,7 +49,7 @@ jobs:
       actions: read
       contents: write
       id-token: write
-    uses: dceoy/gha-for-devops/.github/workflows/python-package-release-on-pypi-and-github.yml@afc9769345f659a18bceedb77e7aafbc1fb1c914  # v2.5.2
+    uses: dceoy/gha-for-devops/.github/workflows/python-package-release-on-pypi-and-github.yml@b7aa6e193a9e8f7661ca480b42a72466cebe94c3  # v2.6.0
     with:
       mode: finalize
       release-tag: ${{ needs.prepare.outputs.release-tag }}
