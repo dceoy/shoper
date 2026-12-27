@@ -237,6 +237,15 @@ def test_skip_if_exist(
     assert (tmp_path / "executed").exists() is executed
 
 
+def test_skip_if_exist_by_default(tmp_path: Path, shell_op: ShellOperator) -> None:
+    output = tmp_path / "output"
+    output.touch()
+
+    shell_op.run("touch executed", output_files_or_dirs=output, cwd=tmp_path)
+
+    assert not (tmp_path / "executed").exists()
+
+
 @pytest.mark.parametrize("is_dir", [False, True])
 @pytest.mark.parametrize("remove_previous_outputs", [False, True])
 def test_remove_previous_outputs(
@@ -314,6 +323,21 @@ def test_failure_cleanup(
     assert (tmp_path / "a").exists() is not remove_if_failed
     if validator is not None:
         assert (tmp_path / "b").exists() is not remove_if_failed
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("args", [["exit 3", "true"], ["true", "exit 3"]])
+def test_failure_of_any_command(
+    shell_op: ShellOperator,
+    args: list[str],
+    asynchronous: bool,
+) -> None:
+    def run_and_wait() -> None:
+        shell_op.run(args, asynchronous=asynchronous)
+        shell_op.wait()
+
+    with pytest.raises(subprocess.SubprocessError, match="'returncode': 3"):
+        run_and_wait()
 
 
 def test_failure_cleanup_by_default(tmp_path: Path, shell_op: ShellOperator) -> None:
@@ -399,3 +423,35 @@ def test_asynchronous_run_defers_results_until_wait(
 
     output.unlink()
     shell_op.wait()
+
+
+def test_wait_for_all_commands_in_one_run(
+    tmp_path: Path,
+    shell_op: ShellOperator,
+) -> None:
+    shell_op.run(["touch a", "touch b"], cwd=tmp_path, asynchronous=True)
+    shell_op.wait()
+
+    assert (tmp_path / "a").exists()
+    assert (tmp_path / "b").exists()
+
+
+def test_wait_for_all_runs(tmp_path: Path, shell_op: ShellOperator) -> None:
+    outputs = [tmp_path / "a", tmp_path / "b"]
+    validated: list[str] = []
+
+    def validator(path: str) -> bool:
+        validated.append(path)
+        return True
+
+    for output in outputs:
+        shell_op.run(
+            f"touch {output.name}",
+            output_files_or_dirs=output,
+            output_validator=validator,
+            cwd=tmp_path,
+            asynchronous=True,
+        )
+    shell_op.wait()
+
+    assert validated == [str(p) for p in outputs]
