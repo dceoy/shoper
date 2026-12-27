@@ -312,6 +312,8 @@ def test_failure_cleanup(
         run_and_wait()
 
     assert (tmp_path / "a").exists() is not remove_if_failed
+    if validator is not None:
+        assert (tmp_path / "b").exists() is not remove_if_failed
 
 
 def test_failure_cleanup_by_default(tmp_path: Path, shell_op: ShellOperator) -> None:
