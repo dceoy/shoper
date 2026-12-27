@@ -10,16 +10,8 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-defaults:
-  run:
-    shell: bash -euo pipefail {0}
-    working-directory: .
 jobs:
   python-lint-and-scan:
-    if: >
-      github.event_name == 'push'
-      || github.event_name == 'pull_request'
-      || github.event_name == 'workflow_dispatch'
     permissions:
       contents: read
       pull-requests: write
@@ -28,10 +20,6 @@ jobs:
     with:
       package-path: .
   python-test:
-    if: >
-      github.event_name == 'push'
-      || github.event_name == 'pull_request'
-      || github.event_name == 'workflow_dispatch'
     permissions:
       contents: read
     uses: dceoy/gha-for-devops/.github/workflows/python-package-test.yml@b7aa6e193a9e8f7661ca480b42a72466cebe94c3  # v2.6.0

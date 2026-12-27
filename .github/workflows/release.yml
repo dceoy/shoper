@@ -7,10 +7,6 @@ permissions:
 concurrency:
   group: python-release-${{ github.repository }}
   cancel-in-progress: false
-defaults:
-  run:
-    shell: bash -euo pipefail {0}
-    working-directory: .
 jobs:
   prepare:
     if: >-
