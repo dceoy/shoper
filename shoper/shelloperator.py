@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shlex
 import shutil
 import subprocess  # ruff: ignore[suspicious-subprocess-import]
 import sys
@@ -116,6 +117,7 @@ class ShellOperator:
         Args:
             args: Command line arguments to execute. Can be a single command string,
                 list of command strings, Path object, or list of Path objects.
+                A Path is quoted and run as a single command without arguments.
             input_files_or_dirs: Input files or directories that must exist before
                 command execution. Commands are skipped if inputs don't exist.
             output_files_or_dirs: Expected output files or directories. Used for
@@ -181,21 +183,22 @@ class ShellOperator:
             self._remove_files_or_dirs(output_files_or_dirs)
         prompt_str = prompt if prompt is not None else f"[{cwd or Path.cwd()}] $ "
         popen_kwargs["cwd"] = str(cwd) if cwd else None
+        commands = [
+            shlex.quote(str(a)) if isinstance(a, Path) else a
+            for a in self._args2list(args)
+        ]
         if asynchronous:
             self.__open_proc_list.append({
                 "output_files_or_dirs": output_files_or_dirs,
                 "output_validator": output_validator,
                 "remove_if_failed": remove_if_failed,
-                "procs": [
-                    self._popen(a, prompt_str, **popen_kwargs)
-                    for a in self._args2list(args)
-                ],
+                "procs": [self._popen(a, prompt_str, **popen_kwargs) for a in commands],
             })
             return
         try:
             procs = [
                 self._shell_c(arg=a, prompt=prompt_str, **popen_kwargs)
-                for a in self._args2list(args)
+                for a in commands
             ]
         except subprocess.SubprocessError:
             if output_files_or_dirs and remove_if_failed:
