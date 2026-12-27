@@ -172,51 +172,44 @@ class ShellOperator:
             str(p): p.exists() for p in self._args2pathlist(output_files_or_dirs)
         }
         self.logger.debug("output_found: %s", output_found)
-        if input_files_or_dirs and not all(input_found.values()):
+        if not all(input_found.values()):
             raise FileNotFoundError(
                 "input not found: "
                 + ", ".join([p for p, b in input_found.items() if not b]),
             )
-        elif output_files_or_dirs and all(output_found.values()) and skip_if_exist:
+        if output_files_or_dirs and all(output_found.values()) and skip_if_exist:
             self.logger.debug("args skipped: %s", args)
-        else:
-            if remove_previous_outputs:
+            return
+        if remove_previous_outputs:
+            self._remove_files_or_dirs(output_files_or_dirs)
+        prompt_str = prompt if prompt is not None else f"[{cwd or Path.cwd()}] $ "
+        popen_kwargs["cwd"] = str(cwd) if cwd else None
+        if asynchronous:
+            self.__open_proc_list.append({
+                "output_files_or_dirs": output_files_or_dirs,
+                "output_validator": output_validator,
+                "remove_if_failed": remove_if_failed,
+                "procs": [
+                    self._popen(a, prompt_str, **popen_kwargs)
+                    for a in self._args2list(args)
+                ],
+            })
+            return
+        try:
+            procs = [
+                self._shell_c(arg=a, prompt=prompt_str, **popen_kwargs)
+                for a in self._args2list(args)
+            ]
+        except subprocess.SubprocessError:
+            if output_files_or_dirs and remove_if_failed:
                 self._remove_files_or_dirs(output_files_or_dirs)
-            prompt_str: str = (
-                prompt if prompt is not None else f"[{cwd or Path.cwd()}] $ "
-            )
-            cwd_str: str | None = str(cwd) if cwd else None
-            if asynchronous:
-                self.__open_proc_list.append({
-                    "output_files_or_dirs": output_files_or_dirs,
-                    "output_validator": output_validator,
-                    "remove_if_failed": remove_if_failed,
-                    "procs": [
-                        self._popen(a, prompt_str, cwd_str, **popen_kwargs)
-                        for a in self._args2list(args)
-                    ],
-                })
-            else:
-                try:
-                    procs = [
-                        self._shell_c(
-                            arg=a,
-                            prompt=prompt_str,
-                            cwd=cwd_str,
-                            **popen_kwargs,
-                        )
-                        for a in self._args2list(args)
-                    ]
-                except subprocess.SubprocessError:
-                    if output_files_or_dirs and remove_if_failed:
-                        self._remove_files_or_dirs(output_files_or_dirs)
-                    raise
-                self._validate_results(
-                    procs=procs,
-                    output_files_or_dirs=output_files_or_dirs,
-                    output_validator=output_validator,
-                    remove_if_failed=remove_if_failed,
-                )
+            raise
+        self._validate_results(
+            procs=procs,
+            output_files_or_dirs=output_files_or_dirs,
+            output_validator=output_validator,
+            remove_if_failed=remove_if_failed,
+        )
 
     def wait(self) -> None:
         """Wait for all asynchronous processes to complete and validate results.
@@ -228,7 +221,6 @@ class ShellOperator:
         The method processes all pending asynchronous operations in the order
         they were started, ensuring proper cleanup of file handles and validation
         of outputs according to the parameters specified in the original run() calls.
-
 
         Note:
             - This method must be called after running commands with asynchronous=True
@@ -266,12 +258,10 @@ class ShellOperator:
         Returns:
             List of the given items.
         """
-        if isinstance(args, (str, Path)):
-            return [args]
-        elif isinstance(args, list):
-            return args  # type: ignore[reportUnknownVariableType]
-        elif args is None:
+        if args is None:
             return []
+        elif isinstance(args, (str, Path)):
+            return [args]
         else:
             return list(args)
 
@@ -291,7 +281,6 @@ class ShellOperator:
         self,
         arg: str,
         output: IO[str] | int | None,
-        cwd: str | None,
         **popen_kwargs: Any,  # ruff: ignore[any-type]
     ) -> subprocess.Popen[Any]:
         """Start a shell command with stdout and stderr sent to output.
@@ -314,7 +303,6 @@ class ShellOperator:
             # ruff: ignore[commented-out-code,line-too-long]
             # nosemgrep: python.lang.security.audit.subprocess-shell-true.subprocess-shell-true
             shell=True,
-            cwd=cwd,
             **popen_kwargs,
         )
 
@@ -322,7 +310,6 @@ class ShellOperator:
         self,
         arg: str,
         prompt: str,
-        cwd: str | None = None,
         quiet: bool = True,
         /,
         **popen_kwargs: Any,  # ruff: ignore[any-type]
@@ -338,11 +325,10 @@ class ShellOperator:
         self._log_command(arg=arg, prompt=prompt)
         if self.__log_txt:
             with self.__log_txt.open(mode="a", encoding="utf-8") as f:
-                return self._spawn(arg=arg, output=f, cwd=cwd, **popen_kwargs)
+                return self._spawn(arg=arg, output=f, **popen_kwargs)
         return self._spawn(
             arg=arg,
             output=subprocess.DEVNULL if quiet else None,
-            cwd=cwd,
             **popen_kwargs,
         )
 
@@ -350,7 +336,6 @@ class ShellOperator:
         self,
         arg: str,
         prompt: str,
-        cwd: str | None = None,
         **popen_kwargs: Any,  # ruff: ignore[any-type]
     ) -> subprocess.Popen[Any]:
         """Run a command to completion, streaming new log lines unless quiet.
@@ -359,7 +344,7 @@ class ShellOperator:
             The finished process.
         """
         if self.quiet or not self.__log_txt:
-            p = self._popen(arg, prompt, cwd, self.quiet, **popen_kwargs)
+            p = self._popen(arg, prompt, self.quiet, **popen_kwargs)
             p.wait()
             return p
         self._log_command(arg=arg, prompt=prompt)
@@ -368,7 +353,7 @@ class ShellOperator:
             self.__log_txt.open(mode="r", encoding="utf-8") as fr,
         ):
             fr.read()
-            p = self._spawn(arg=arg, output=fw, cwd=cwd, **popen_kwargs)
+            p = self._spawn(arg=arg, output=fw, **popen_kwargs)
             while p.poll() is None:
                 sys.stdout.write(fr.read())
                 sys.stdout.flush()
@@ -380,9 +365,9 @@ class ShellOperator:
     def _validate_results(
         self,
         procs: list[subprocess.Popen[Any]],
-        output_files_or_dirs: str | Path | list[str | Path] | None = None,
-        output_validator: Callable[[str], bool] | None = None,
-        remove_if_failed: bool = True,
+        output_files_or_dirs: str | Path | list[str | Path] | None,
+        output_validator: Callable[[str], bool] | None,
+        remove_if_failed: bool,
     ) -> None:
         """Raise if any process failed, then validate the outputs.
 
@@ -410,8 +395,8 @@ class ShellOperator:
     def _validate_outputs(
         self,
         files_or_dirs: str | Path | list[str | Path],
-        func: Callable[[str], bool] | None = None,
-        remove_if_failed: bool = True,
+        func: Callable[[str], bool] | None,
+        remove_if_failed: bool,
     ) -> None:
         """Check that all outputs exist and pass func, if given.
 
@@ -423,19 +408,17 @@ class ShellOperator:
         f_found = {p for p in f_all if Path(p).exists()}
         f_not_found = f_all.difference(f_found)
         if f_not_found:
-            if remove_if_failed and f_found:
+            if remove_if_failed:
                 self._remove_files_or_dirs(list(f_found))
             error_message = f"output not found: {f_not_found}"
             raise FileNotFoundError(error_message)
         elif func:
-            f_validated = {p for p in f_found if func(p)}
-            f_not_validated = f_found.difference(f_validated)
+            f_not_validated = {p for p in f_found if not func(p)}
             if f_not_validated:
                 if remove_if_failed:
                     self._remove_files_or_dirs(list(f_found))
                 error_message = f"output not validated with {func}: {f_not_validated}"
                 raise RuntimeError(error_message)
-            else:
-                self.logger.debug("output validated with %s: %s", func, f_validated)
+            self.logger.debug("output validated with %s: %s", func, f_found)
         else:
             self.logger.debug("output validated: %s", f_found)
