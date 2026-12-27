@@ -84,10 +84,7 @@ class ShellOperator:
         """Remove existing files or directories, logging a warning for each."""
         for p in self._args2pathlist(paths):
             if p.is_dir():
-                # Bearer waive (owner-accepted 2026-12-27): this is the
-                # caller-trusted path API by design; paths are supplied by
-                # the calling code and no interface-preserving fix exists
-                # (https://github.com/dceoy/shoper/pull/94#issuecomment-8108757239).
+                # Bearer waived 2026-12-27 (owner-accepted): caller-trusted path API.
                 # bearer:disable python_lang_path_traversal
                 shutil.rmtree(p)
                 self.logger.warning("directory removed: %s", p)
@@ -288,12 +285,8 @@ class ShellOperator:
         Returns:
             The started process.
         """
-        # Intentional: ShellOperator executes caller-provided shell syntax.
         # ruff: ignore[subprocess-popen-with-shell-equals-true]
-        # Bearer waive (owner-accepted 2026-12-27): this is the
-        # caller-trusted shell API by design; commands are supplied by
-        # the calling code and no interface-preserving fix exists
-        # (https://github.com/dceoy/shoper/pull/94#issuecomment-8108757239).
+        # Bearer waived 2026-12-27 (owner-accepted): caller-trusted shell API.
         # bearer:disable python_lang_os_command_injection
         return subprocess.Popen(
             args=arg,
