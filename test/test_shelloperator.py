@@ -214,6 +214,58 @@ def test_path_args(
     assert all(Path(f"{script}.done").exists() for script in scripts)
 
 
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("as_list", [False, True])
+@pytest.mark.parametrize(
+    "directory",
+    ["version=1.0", "-dash", "+plus", "~", "*g[a]?", "new\nline", "quo'te"],
+)
+def test_relative_path_args(
+    tmp_path: Path,
+    shell_op: ShellOperator,
+    directory: str,
+    as_list: bool,
+    asynchronous: bool,
+) -> None:
+    script = Path(directory) / "build.sh"
+    (tmp_path / directory).mkdir()
+    (tmp_path / script).write_text("#!/bin/sh\necho ran >> result\n")
+    (tmp_path / script).chmod(0o755)
+
+    shell_op.run(
+        [script, script] if as_list else script,
+        cwd=tmp_path,
+        asynchronous=asynchronous,
+    )
+    shell_op.wait()
+
+    expected = "ran\nran\n" if as_list else "ran\n"
+    assert (tmp_path / "result").read_text() == expected
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("name", ["build.sh", "version=1.0", "-dash", "if"])
+def test_bare_path_args(
+    tmp_path: Path,
+    shell_op: ShellOperator,
+    name: str,
+    asynchronous: bool,
+) -> None:
+    script = tmp_path / name
+    script.write_text("#!/bin/sh\necho ran >> result\n")
+    script.chmod(0o755)
+
+    shell_op.run(
+        Path(name),
+        cwd=tmp_path,
+        asynchronous=asynchronous,
+        env={"PATH": str(tmp_path)},
+    )
+    shell_op.wait()
+
+    assert (tmp_path / "result").read_text() == "ran\n"
+
+
 @pytest.mark.parametrize("input_exists", [False, True])
 def test_input_files(
     tmp_path: Path,

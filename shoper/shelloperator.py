@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import logging
 import os
-import shlex
 import shutil
 import subprocess  # ruff: ignore[suspicious-subprocess-import]
 import sys
@@ -118,6 +117,7 @@ class ShellOperator:
             args: Command line arguments to execute. Can be a single command string,
                 list of command strings, Path object, or list of Path objects.
                 A Path is quoted and run as a single command without arguments.
+                A bare file name follows the shell's command lookup (PATH).
             input_files_or_dirs: Input files or directories that must exist before
                 command execution. Commands are skipped if inputs don't exist.
             output_files_or_dirs: Expected output files or directories. Used for
@@ -184,7 +184,7 @@ class ShellOperator:
         prompt_str = prompt if prompt is not None else f"[{cwd or Path.cwd()}] $ "
         popen_kwargs["cwd"] = str(cwd) if cwd else None
         commands = [
-            shlex.quote(str(a)) if isinstance(a, Path) else a
+            self._path2command(a) if isinstance(a, Path) else a
             for a in self._args2list(args)
         ]
         if asynchronous:
@@ -264,6 +264,23 @@ class ShellOperator:
             return [args]
         else:
             return list(args)
+
+    @staticmethod
+    def _path2command(path: Path) -> str:
+        """Convert a path to a single quoted shell command word.
+
+        The word is always quoted because shlex.quote() leaves names such as
+        "a=b/c" bare, which the shell parses as an assignment. A relative path
+        gets a leading "./" so that neither the shell nor a script interpreter
+        takes a leading "-" or "+" as an option.
+
+        Returns:
+            Quoted command word.
+        """
+        command = str(path)
+        if "/" in command and not path.is_absolute():
+            command = f"./{command}"
+        return "'" + command.replace("'", "'\"'\"'") + "'"
 
     def _log_command(self, arg: str, prompt: str) -> None:
         """Report the command line and append it to the log file if set."""
