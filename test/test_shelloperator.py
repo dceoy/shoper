@@ -314,6 +314,20 @@ def test_failure_cleanup(
     assert (tmp_path / "a").exists() is not remove_if_failed
 
 
+def test_failure_cleanup_by_default(tmp_path: Path, shell_op: ShellOperator) -> None:
+    output = tmp_path / "output"
+
+    with pytest.raises(subprocess.SubprocessError):
+        shell_op.run(
+            "touch output created; exit 3",
+            output_files_or_dirs=output,
+            cwd=tmp_path,
+        )
+
+    assert (tmp_path / "created").exists()
+    assert not output.exists()
+
+
 @pytest.mark.parametrize("remove_if_failed", [False, True])
 def test_spawn_failure_cleanup(
     tmp_path: Path,
@@ -367,9 +381,12 @@ def test_asynchronous_run_defers_results_until_wait(
     release = tmp_path / "release"
     output = tmp_path / "output"
 
+    # The wait is bounded so that a regression fails the test instead of hanging it.
     shell_op.run(
-        f"until [ -e {release} ]; do sleep 0.01; done; echo done > {output}",
+        "for _ in {1..1000}; do [ -e release ] && break; sleep 0.01; done; "
+        "[ -e release ] && echo done > output",
         output_files_or_dirs=output,
+        cwd=tmp_path,
         asynchronous=True,
     )
     assert not output.exists()
