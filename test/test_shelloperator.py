@@ -181,6 +181,39 @@ def test_args_forms(
     assert result.read_text() == expected
 
 
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize(
+    ("names", "as_list"),
+    [
+        (["a.sh"], False),
+        (["a.sh"], True),
+        (["a.sh", "b.sh"], True),
+        (["with space; $HOME.sh"], False),
+        (["with space; $HOME.sh", "b.sh"], True),
+    ],
+)
+def test_path_args(
+    tmp_path: Path,
+    names: list[str],
+    as_list: bool,
+    asynchronous: bool,
+) -> None:
+    shell_op = ShellOperator(
+        log_txt=tmp_path / "log.txt",
+        quiet=True,
+        print_command=False,
+    )
+    scripts = [tmp_path / name for name in names]
+    for script in scripts:
+        script.write_text('#!/bin/sh\ntouch "$0.done"\n')
+        script.chmod(0o755)
+
+    shell_op.run(scripts if as_list else scripts[0], asynchronous=asynchronous)
+    shell_op.wait()
+
+    assert all(Path(f"{script}.done").exists() for script in scripts)
+
+
 @pytest.mark.parametrize("input_exists", [False, True])
 def test_input_files(
     tmp_path: Path,
